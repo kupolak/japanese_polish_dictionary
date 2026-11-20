@@ -1,0 +1,9 @@
+/.bundle/
+/vendor/bundle/
+/pkg/
+/data/*
+!/data/.keep
+/tmp/*
+!/tmp/.keep
+/coverage/
+.DS_Store
