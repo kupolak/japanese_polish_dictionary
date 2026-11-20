@@ -1,0 +1,7 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "japanese_polish_dictionary"
+require "japanese_polish_dictionary/cli"
+
+exit JapanesePolishDictionary::CLI.run(ARGV)
