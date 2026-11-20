@@ -102,6 +102,7 @@ module JapanesePolishDictionary
             url: "#{REPOSITORY}/blob/#{@revision}/input/word2.csv" },
           license: { identifier: "CC-BY-NC-SA-4.0", url: LICENSE_URL, attribution: "Słownik japońsko-polski © Fryderyk Mazurek",
             text: @license_text, sha256: Digest::SHA256.hexdigest(@license_text),
+            attribution_urls: ["https://www.japonski-pomocnik.pl/info", "https://www.edrdg.org/edrdg/licence.html"],
             notice: "Derived from JaponskiSlownik; reorganized into an SQLite index. See upstream for underlying EDRDG data attribution." },
           counts: counts
         }

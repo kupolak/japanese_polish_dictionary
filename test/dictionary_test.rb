@@ -60,7 +60,7 @@ class DictionaryTest < Minitest::Test
       threads = 4.times.map { Thread.new { 15.times.map { dictionary.lookup("猫").first.id } } }
       assert_equal [10], threads.flat_map(&:value).uniq
       assert_equal "ok", dictionary.verify[:integrity]
-      # The public handle never offers a mutable SQLite connection.
+      assert_raises(SQLite3::ReadOnlyException) { dictionary.instance_variable_get(:@database).execute("DELETE FROM entries") }
       assert_equal 7, JapanesePolishDictionary.open(database) { |other| other.manifest[:counts][:entries] }
       assert_nil dictionary.entry(999)
       [0, 101, -1].each { |limit| assert_raises(ArgumentError) { dictionary.lookup("猫", limit: limit) } }
@@ -85,6 +85,20 @@ class DictionaryTest < Minitest::Test
         JapanesePolishDictionary.open(database) { |handle| captured = handle; raise "example" }
       end
       assert_raises(JapanesePolishDictionary::ClosedError) { captured.entry(10) }
+    end
+  end
+
+  def test_nfc_keys_match_decomposed_original_forms_without_rewriting_them
+    original = "Cafe\u0301"
+    rows = fixture_rows + [row("BEGIN", 70), row("KANJI", 70, original), reading(70, "か\u3099"),
+      *sense(70, "próba normalizacji"), row("END", 70)]
+    with_source(rows) do |source, database, license|
+      build(source, database, license)
+      JapanesePolishDictionary.open(database) do |dictionary|
+        assert_equal original, dictionary.lookup("Café").first.pairs.first[:written]
+        assert_equal "か\u3099", dictionary.lookup("ガ").first.pairs.first[:reading]
+        assert_equal [70], dictionary.prefix("Café").map(&:id)
+      end
     end
   end
 end

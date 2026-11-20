@@ -72,4 +72,29 @@ class BuilderTest < Minitest::Test
       assert_raises(JapanesePolishDictionary::BuildError) { build(source, database, license) }
     end
   end
+
+  def test_input_changed_during_streaming_aborts_without_replacing_the_old_dictionary
+    with_source do |source, database, license|
+      build(source, database, license)
+      previous = Digest::SHA256.file(database).hexdigest
+      File.open(source, "w") do |file|
+        file.write(CSV.generate_line(header))
+        5_000.times do |index|
+          id = 100_000 + index
+          [row("BEGIN", id), reading(id, "ねこ#{index}"), row("SENSE_COMMON", id),
+            row("SENSE_POL", id, "próba"), row("END", id)].each { |values| file.write(CSV.generate_line(values)) }
+        end
+      end
+      progress_calls = []
+      callback = lambda do |counts|
+        progress_calls << counts[:entries]
+        File.open(source, "a") { |file| file.write(CSV.generate_line(Array.new(11, ""))) }
+      end
+      error = assert_raises(JapanesePolishDictionary::BuildError) { build(source, database, license, replace: true, progress: callback) }
+      assert_match(/Source changed/, error.message)
+      assert_equal [5_000], progress_calls
+      assert_equal previous, Digest::SHA256.file(database).hexdigest
+      assert_empty Dir[File.join(File.dirname(database), ".jpdict-*")]
+    end
+  end
 end
