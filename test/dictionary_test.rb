@@ -47,8 +47,11 @@ class DictionaryTest < Minitest::Test
       assert_empty dictionary.lookup("' OR 1=1 --")
       assert_empty dictionary.search("OR NOT \" *")
       assert_equal [50], dictionary.search("ŻÓŁĆ").map(&:id)
-      assert_empty dictionary.search("zolc")
+      assert_equal [50], dictionary.search("zolc").map(&:id), "diacritics are optional"
       assert_equal [10], dictionary.search("kot").map(&:id)
+      assert_equal [30], dictionary.romaji("Ta-beru").map(&:id)
+      assert_equal "romaji", dictionary.romaji("taberu").first.match_type
+      assert_empty dictionary.romaji("tabe")
       assert_equal "polish", dictionary.search("kot").first.match_type
     end
   end

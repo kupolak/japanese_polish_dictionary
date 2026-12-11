@@ -13,7 +13,7 @@ module JapanesePolishDictionary
     INSERTS = {
       entry: "INSERT INTO entries VALUES (?, ?, ?)",
       form: "INSERT INTO forms VALUES (?, ?, ?, ?)",
-      polish: "INSERT INTO polish(entry_id, meaning) VALUES (?, ?)"
+      polish: "INSERT INTO polish(entry_id, meaning, folded) VALUES (?, ?, ?)"
     }.freeze
     INDEXES = "CREATE INDEX forms_lookup ON forms(kind, key, entry_id); CREATE INDEX forms_entry ON forms(entry_id); ANALYZE;"
 
@@ -65,7 +65,7 @@ module JapanesePolishDictionary
       raise BuildError, "Destination exists; pass replace: true or --replace to rebuild it" unless @replace
 
       SQLite3::Database.new(@destination, readonly: true) do |database|
-        Storage.validate!(database)
+        Storage.validate!(database, outdated: true)
       end
     end
 
@@ -119,8 +119,8 @@ module JapanesePolishDictionary
         counts[:senses] += entry[:senses].length
         counts[:polish_senses] += polish.length
         counts[:glosses] += polish.sum { |sense| sense[:glosses].length }
-        counts[:forms] += entry[:written_forms].length + entry[:readings].length
-        @progress&.call(counts.dup) if (counts[:entries] % 5_000).zero?
+        counts[:forms] += entry[:written_forms].length + entry[:readings].length + entry[:readings].count { |form| form[:romaji] }
+        @progress&.call(counts.merge(fraction: parser.fraction)) if (counts[:entries] % 5_000).zero?
       end
       counts
     ensure
@@ -135,8 +135,10 @@ module JapanesePolishDictionary
       end
       entry[:readings].each do |form|
         statements[:form].execute(entry[:id], "reading", form[:text], Normalization.reading(form[:text]))
+        statements[:form].execute(entry[:id], "romaji", form[:romaji], Normalization.romaji(form[:romaji])) if form[:romaji]
       end
-      statements[:polish].execute(entry[:id], polish.flat_map { |sense| sense[:glosses].map { |gloss| gloss[:text] } }.join("\n"))
+      meaning = polish.flat_map { |sense| sense[:glosses].map { |gloss| gloss[:text] } }.join("\n")
+      statements[:polish].execute(entry[:id], meaning, Normalization.fold(meaning))
     end
 
     def manifest(header, counts)

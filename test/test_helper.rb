@@ -19,8 +19,8 @@ module Fixture
 
   def header = row("HEADER", "1.10", "2026-01-01")
 
-  def reading(id, text, restricted: "", no_kanji: false)
-    row("READING", id, "HIRAGANA", text, "", no_kanji ? "NO_KANJI" : "-", restricted, "", "")
+  def reading(id, text, restricted: "", no_kanji: false, romaji: "")
+    row("READING", id, "HIRAGANA", text, romaji, no_kanji ? "NO_KANJI" : "-", restricted, "", "")
   end
 
   def sense(id, gloss, written: "", reading: "", notes: "")
@@ -37,7 +37,7 @@ module Fixture
       reading(20, "じょうず", restricted: "上手"), reading(20, "こうしゅ", restricted: "巧手"),
       *sense(20, "zręczny", written: "上手", reading: "じょうず"),
       *sense(20, "biegły", written: "巧手", reading: "こうしゅ"), row("END", 20),
-      row("BEGIN", 30), row("KANJI", 30, "食べる"), reading(30, "たべる"), *sense(30, "jeść"), row("END", 30),
+      row("BEGIN", 30), row("KANJI", 30, "食べる"), reading(30, "たべる", romaji: "taberu"), *sense(30, "jeść"), row("END", 30),
       row("BEGIN", 40), reading(40, "はし"), *sense(40, "most"), row("END", 40),
       row("BEGIN", 41), reading(41, "はし"), *sense(41, "pałeczki"), row("END", 41),
       row("BEGIN", 50), reading(50, "ぱーせんと%_"), *sense(50, "żółć"), row("END", 50),

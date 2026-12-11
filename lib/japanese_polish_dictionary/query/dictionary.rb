@@ -16,6 +16,10 @@ module JapanesePolishDictionary
          OR (f.kind = 'reading' AND f.key >= ? AND f.key < ?)
       ORDER BY e.common DESC, e.id
     SQL
+    ROMAJI_SQL = <<~SQL
+      SELECT DISTINCT e.id, e.payload, e.common FROM entries e JOIN forms f ON f.entry_id = e.id
+      WHERE f.kind = 'romaji' AND f.key = ? ORDER BY e.common DESC, e.id
+    SQL
     POLISH_SQL = <<~SQL
       SELECT e.id, e.payload FROM polish JOIN entries e ON e.id = polish.entry_id
       WHERE polish MATCH ? ORDER BY bm25(polish), e.common DESC, e.id
@@ -79,8 +83,19 @@ module JapanesePolishDictionary
       tokens = query.downcase.scan(/[\p{L}\p{N}]+/)
       return synchronize { [] } if tokens.empty?
 
-      expression = tokens.map { |token| %("#{token}") }.join(" AND ")
-      synchronize { select(POLISH_SQL, [expression], query: query, reading: nil, limit: limit, match_type: "polish", all_pairs: true) }
+      # Exact spelling first, then the same words without diacritics.
+      expressions = [tokens.map { |token| %(meaning:"#{token}") }, tokens.map { |token| %(folded:"#{Normalization.fold(token)}") }]
+      synchronize do
+        expressions.flat_map do |terms|
+          select(POLISH_SQL, [terms.join(" AND ")], query: query, reading: nil, limit: limit, match_type: "polish", all_pairs: true)
+        end.uniq(&:id).first(limit)
+      end
+    end
+
+    # Entries with a reading spelled this way in romaji; case, spaces and punctuation are ignored.
+    def romaji(query, limit: 20)
+      query, limit = Normalization.query(query), Normalization.limit(limit)
+      synchronize { select(ROMAJI_SQL, [Normalization.romaji(query)], query: query, reading: nil, limit: limit, match_type: "romaji", all_pairs: true) }
     end
 
     def verify

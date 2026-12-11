@@ -27,6 +27,7 @@ module JapanesePolishDictionary
       @header = @current = nil
       @record_number = 0
       File.open(@path, "r:bom|utf-8") do |input|
+        @input = input
         CSV.new(input).each do |raw|
           @record_number += 1
           row = raw.map { |value| value || "" }
@@ -42,7 +43,12 @@ module JapanesePolishDictionary
       self
     rescue CSV::MalformedCSVError, ArgumentError => error
       fail_format(error.message)
+    ensure
+      @input = nil
     end
+
+    # The share of the file read so far, 0.0..1.0; a little ahead of the entry just yielded, as CSV reads in chunks.
+    def fraction = @input ? @input.pos.fdiv(@input.size) : 1.0
 
     private
 

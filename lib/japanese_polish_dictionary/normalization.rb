@@ -12,6 +12,16 @@ module JapanesePolishDictionary
       text(value).tr("ァ-ヶ", "ぁ-ゖ")
     end
 
+    # Polish letters without their diacritics, so that "jesc" finds "jeść".
+    def fold(value)
+      value.tr("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ")
+    end
+
+    # ponytail: romaji is matched as upstream spells it (Hepburn, long vowels as "ou" and "uu"), less case and punctuation.
+    def romaji(value)
+      value.downcase.gsub(/[^a-z0-9]/, "")
+    end
+
     def query(value)
       value = text(value)
       raise ArgumentError, "Query must contain 1–200 characters and no control characters" if value.match?(/[[:cntrl:]]/)

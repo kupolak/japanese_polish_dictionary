@@ -4,6 +4,7 @@ require "open-uri"
 require "socket"
 require "timeout"
 require "tmpdir"
+require "zlib"
 
 module JapanesePolishDictionary
   # Rebuilds a database from an upstream release tag when it was built from a different revision.
@@ -15,8 +16,8 @@ module JapanesePolishDictionary
     RELEASE_TAG = /\Arelease_\d{8}\z/
     SOURCE = "input/word2.csv"
     LICENSE = "LICENCE_japanese_polish_dictionary"
-    FETCH = ->(url) { URI.parse(url).open }
-    NETWORK_ERRORS = [OpenURI::HTTPError, SocketError, Timeout::Error, JSON::ParserError].freeze
+    FETCH = ->(url, options = {}) { URI.parse(url).open(options) }
+    NETWORK_ERRORS = [OpenURI::HTTPError, SocketError, Timeout::Error, JSON::ParserError, Zlib::Error].freeze
 
     def self.call(**) = new(**).call
 
@@ -30,8 +31,10 @@ module JapanesePolishDictionary
       raise BuildError, "Upstream download failed: #{error.message}"
     end
 
-    def initialize(database:, release: nil, progress: nil, fetch: FETCH)
-      @database, @release, @progress, @fetch = database, release, progress, fetch
+    # `progress` receives the build counts (see Builder); `download_progress` receives file:, bytes: and
+    # total: (nil when the server does not say) while each file arrives.
+    def initialize(database:, release: nil, progress: nil, download_progress: nil, fetch: FETCH)
+      @database, @release, @progress, @download_progress, @fetch = database, release, progress, download_progress, fetch
     end
 
     def call
@@ -55,11 +58,19 @@ module JapanesePolishDictionary
       return unless File.exist?(@database)
 
       JapanesePolishDictionary.open(@database) { |dictionary| dictionary.manifest.dig(:source, :revision) }
+    rescue DatabaseError
+      nil # an older schema is rebuilt; the build still refuses a file that is not a dictionary
     end
 
     def download(url, path)
       FileUtils.mkdir_p(File.dirname(path))
-      IO.copy_stream(@fetch.call(url), path)
+      total = nil
+      # Asking for gzip here, and not leaving it to Net::HTTP, keeps Content-Length and the progress in the same
+      # bytes (compressed when the server compresses), so the total is exact.
+      response = @fetch.call(url, "Accept-Encoding" => "gzip", content_length_proc: ->(length) { total = length },
+        progress_proc: ->(bytes) { @download_progress&.call(file: File.basename(path), bytes: bytes, total: total) })
+      gzip = response.respond_to?(:content_encoding) && response.content_encoding.include?("gzip")
+      IO.copy_stream(gzip ? Zlib::GzipReader.new(response) : response, path)
     rescue *NETWORK_ERRORS => error
       raise BuildError, "Upstream download failed: #{error.message}"
     end
