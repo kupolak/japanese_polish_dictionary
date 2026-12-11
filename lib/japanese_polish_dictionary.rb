@@ -3,12 +3,12 @@
 require_relative "japanese_polish_dictionary/version"
 require_relative "japanese_polish_dictionary/errors"
 require_relative "japanese_polish_dictionary/normalization"
-require_relative "japanese_polish_dictionary/entry"
-require_relative "japanese_polish_dictionary/human_csv"
+require_relative "japanese_polish_dictionary/query/entry"
+require_relative "japanese_polish_dictionary/build/human_csv"
 require_relative "japanese_polish_dictionary/storage"
-require_relative "japanese_polish_dictionary/builder"
-require_relative "japanese_polish_dictionary/dictionary"
-require_relative "japanese_polish_dictionary/updater"
+require_relative "japanese_polish_dictionary/build/builder"
+require_relative "japanese_polish_dictionary/query/dictionary"
+require_relative "japanese_polish_dictionary/build/updater"
 
 module JapanesePolishDictionary
   def self.build(**) = Builder.new(**).call
