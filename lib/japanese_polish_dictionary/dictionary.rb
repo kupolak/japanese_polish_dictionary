@@ -4,6 +4,24 @@ require "monitor"
 
 module JapanesePolishDictionary
   class Dictionary
+    EXACT_SQL = <<~SQL
+      SELECT DISTINCT e.id, e.payload, e.common FROM entries e JOIN forms f ON f.entry_id = e.id
+      WHERE (f.kind = 'written' AND f.key = ?) OR (f.kind = 'reading' AND f.key = ?)
+      ORDER BY e.common DESC, e.id
+    SQL
+    # Binary ranges use the same NFC/kana keys as exact lookup; % and _ stay literal.
+    PREFIX_SQL = <<~SQL
+      SELECT DISTINCT e.id, e.payload, e.common FROM entries e JOIN forms f ON f.entry_id = e.id
+      WHERE (f.kind = 'written' AND f.key >= ? AND f.key < ?)
+         OR (f.kind = 'reading' AND f.key >= ? AND f.key < ?)
+      ORDER BY e.common DESC, e.id
+    SQL
+    POLISH_SQL = <<~SQL
+      SELECT e.id, e.payload FROM polish JOIN entries e ON e.id = polish.entry_id
+      WHERE polish MATCH ? ORDER BY bm25(polish), e.common DESC, e.id
+    SQL
+    RANGE_END = "\u{10ffff}"
+
     def initialize(path)
       @monitor = Monitor.new
       raise DatabaseError, "Dictionary database does not exist: #{path}" unless File.file?(path)
@@ -35,16 +53,12 @@ module JapanesePolishDictionary
 
       synchronize do
         matches = exact(query, reading: reading, limit: limit)
-        lemmas.each do |lemma|
+        (lemmas - [query]).each do |lemma|
           break if matches.length >= limit
-          next if lemma == query
 
           # A surface reading (e.g. tabeta) must not filter a lemma (taberu).
           candidates = exact(lemma, reading: nil, limit: 100, match_type: "lemma")
-          candidates.each do |candidate|
-            matches << candidate unless matches.any? { |match| match.id == candidate.id }
-            break if matches.length >= limit
-          end
+          matches = (matches + candidates).uniq(&:id).first(limit)
         end
         matches
       end
@@ -53,18 +67,10 @@ module JapanesePolishDictionary
     def prefix(query, reading: nil, limit: 20)
       query, limit = Normalization.query(query), Normalization.limit(limit)
       reading = Normalization.query(reading) if reading
+      kana = Normalization.reading(query)
       synchronize do
-        # Binary ranges use the same NFC/kana keys as exact lookup; % and _ stay literal.
-        sql = <<~SQL
-          SELECT DISTINCT e.id, e.payload, e.common FROM entries e JOIN forms f ON f.entry_id = e.id
-          WHERE (f.kind = 'written' AND f.key >= ? AND f.key < ?)
-             OR (f.kind = 'reading' AND f.key >= ? AND f.key < ?)
-          ORDER BY e.common DESC, e.id
-        SQL
-        @database.prepare(sql) do |statement|
-          rows = statement.execute(query, query + "\u{10ffff}", Normalization.reading(query), Normalization.reading(query) + "\u{10ffff}")
-          matches_from(rows, query: query, reading: reading, limit: limit, match_type: "prefix", prefix: true)
-        end
+        select(PREFIX_SQL, [query, query + RANGE_END, kana, kana + RANGE_END],
+          query: query, reading: reading, limit: limit, match_type: "prefix", prefix: true)
       end
     end
 
@@ -73,27 +79,20 @@ module JapanesePolishDictionary
       tokens = query.downcase.scan(/[\p{L}\p{N}]+/)
       return synchronize { [] } if tokens.empty?
 
-      expression = tokens.map { |token| '"' + token + '"' }.join(" AND ")
-      synchronize do
-        sql = <<~SQL
-          SELECT e.id, e.payload FROM polish JOIN entries e ON e.id = polish.entry_id
-          WHERE polish MATCH ? ORDER BY bm25(polish), e.common DESC, e.id
-        SQL
-        @database.prepare(sql) do |statement|
-          matches_from(statement.execute(expression), query: query, reading: nil, limit: limit, match_type: "polish", all_pairs: true)
-        end
-      end
+      expression = tokens.map { |token| %("#{token}") }.join(" AND ")
+      synchronize { select(POLISH_SQL, [expression], query: query, reading: nil, limit: limit, match_type: "polish", all_pairs: true) }
     end
 
     def verify
       synchronize do
         integrity = @database.get_first_value("PRAGMA integrity_check")
-        counts = @manifest.fetch(:counts)
-        actual = { entries: @database.get_first_value("SELECT COUNT(*) FROM entries"), forms: @database.get_first_value("SELECT COUNT(*) FROM forms") }
-        unless integrity == "ok" && @database.execute("PRAGMA foreign_key_check").empty? &&
-            actual.all? { |key, value| value == counts[key] } && @database.get_first_value("SELECT COUNT(*) FROM polish") == counts[:entries]
+        expected = @manifest.fetch(:counts)
+        actual = %i[entries forms polish].to_h { |table| [table, @database.get_first_value("SELECT COUNT(*) FROM #{table}")] }
+        consistent = actual == { entries: expected[:entries], forms: expected[:forms], polish: expected[:entries] }
+        unless integrity == "ok" && @database.execute("PRAGMA foreign_key_check").empty? && consistent
           raise DatabaseError, "Dictionary integrity or manifest counts do not match"
         end
+
         { integrity: integrity, entries: actual[:entries], forms: actual[:forms] }
       end
     end
@@ -105,9 +104,10 @@ module JapanesePolishDictionary
 
     private
 
-    def synchronize(&block)
+    def synchronize(&)
       @monitor.synchronize do
         raise ClosedError, "Dictionary is closed" if @database.closed?
+
         yield
       end
     rescue SQLite3::Exception => error
@@ -117,12 +117,11 @@ module JapanesePolishDictionary
     def hydrate(payload) = Entry.new(JSON.parse(payload, symbolize_names: true))
 
     def exact(query, reading:, limit:, match_type: "exact")
-      rows = @database.execute(<<~SQL, [query, Normalization.reading(query)])
-        SELECT DISTINCT e.id, e.payload, e.common FROM entries e JOIN forms f ON f.entry_id = e.id
-        WHERE (f.kind = 'written' AND f.key = ?) OR (f.kind = 'reading' AND f.key = ?)
-        ORDER BY e.common DESC, e.id
-      SQL
-      matches_from(rows, query: query, reading: reading, limit: limit, match_type: match_type)
+      select(EXACT_SQL, [query, Normalization.reading(query)], query: query, reading: reading, limit: limit, match_type: match_type)
+    end
+
+    def select(sql, binds, **match_options)
+      @database.prepare(sql) { |statement| matches_from(statement.execute(*binds), **match_options) }
     end
 
     def matches_from(rows, query:, reading:, limit:, match_type:, prefix: false, all_pairs: false)

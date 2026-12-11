@@ -8,9 +8,12 @@ require_relative "japanese_polish_dictionary/human_csv"
 require_relative "japanese_polish_dictionary/storage"
 require_relative "japanese_polish_dictionary/builder"
 require_relative "japanese_polish_dictionary/dictionary"
+require_relative "japanese_polish_dictionary/updater"
 
 module JapanesePolishDictionary
-  def self.build(**options) = Builder.new(**options).call
+  def self.build(**) = Builder.new(**).call
+
+  def self.update(**) = Updater.call(**)
 
   def self.open(path)
     dictionary = Dictionary.new(path)

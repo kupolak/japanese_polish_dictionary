@@ -7,6 +7,7 @@ module JapanesePolishDictionary
   # Reads the released word2.csv, not the older word01.csv files or editor exports.
   class HumanCSV
     include Enumerable
+
     VERSION = "1.10"
     LAST_COLUMN = {
       "HEADER" => 2, "BEGIN" => 1, "END" => 1, "KANJI" => 4,
@@ -23,10 +24,8 @@ module JapanesePolishDictionary
     def each
       return enum_for(:each) unless block_given?
 
-      @header = nil
+      @header = @current = nil
       @record_number = 0
-      current = nil
-      sense_languages = {}
       File.open(@path, "r:bom|utf-8") do |input|
         CSV.new(input).each do |raw|
           @record_number += 1
@@ -34,70 +33,108 @@ module JapanesePolishDictionary
           fail_format("Invalid UTF-8 or NUL byte") if row.any? { |cell| !cell.valid_encoding? || cell.include?("\0") }
           next if row.all?(&:empty?)
 
-          fail_format("Expected 11 columns, got #{row.length}") unless row.length == 11
-          type = row[0]
-          last = LAST_COLUMN[type] or fail_format("Unknown record type #{type.inspect}")
-          fail_format("Unexpected nonempty columns for #{type}") unless row[(last + 1)..].all?(&:empty?)
-          if type == "HEADER"
-            fail_format("Duplicate or misplaced HEADER") if header || current
-            fail_format("Unsupported source format #{row[1].inspect}; expected #{VERSION}") unless row[1] == VERSION
-            Date.iso8601(row[2])
-            @header = { version: row[1], date: row[2] }
-            next
-          end
-          fail_format("HEADER must precede entries") unless header
-          id = positive_integer(row[1])
-          if type == "BEGIN"
-            fail_format("Nested BEGIN") if current
-            current = { id: id, written_forms: [], readings: [], senses: [], notes: [], loanwords: [] }
-            next
-          end
-          fail_format("#{type} outside an entry or mismatched entry ID") unless current && current[:id] == id
-          case type
-          when "END"
-            validate_entry(current)
-            yield current
-            current = nil
-          when "KANJI"
-            current[:written_forms] << { text: required(row[2]), information: list(row[3]), priorities: list(row[4]) }
-          when "READING"
-            fail_format("Unknown no-kanji marker #{row[5].inspect}") unless ["-", "NO_KANJI"].include?(row[5])
-            current[:readings] << { text: required(row[3]), kana_type: required(row[2]), romaji: optional(row[4]),
-              no_kanji: row[5] == "NO_KANJI", written_restrictions: list(row[6]), information: list(row[7]), priorities: list(row[8]) }
-          when "COMMON"
-            current[:loanwords].concat(nested(row[2], [4]).map do |fields|
-              { type: optional(fields[0]), wasei: optional(fields[1]), language: optional(fields[2]), text: fields[3] }
-            end)
-          when "INFO_ENG", "INFO_POL"
-            text, separator, info_type = row[2].rpartition("|")
-            fail_format("Invalid entry information") if separator.empty? || text.empty? || info_type.empty?
-            current[:notes] << { text: text, type: info_type } if type == "INFO_POL"
-          when "SENSE_COMMON"
-            current[:senses] << { number: current[:senses].length + 1,
-              written_restrictions: list(row[2]), reading_restrictions: list(row[3]), parts_of_speech: list(row[4]),
-              references: references(row[5]), fields: list(row[6]), information: list(row[7]), dialects: list(row[8]),
-              glosses: [], notes: [] }
-            sense_languages = {}
-          when "SENSE_ENG", "SENSE_POL"
-            sense = current[:senses].last or fail_format("Language sense without SENSE_COMMON")
-            fail_format("Duplicate #{type} for one sense") if sense_languages[type]
-            sense_languages[type] = true
-            glosses = nested(row[2], [1, 2]).map { |fields| { text: required(fields[0]), type: optional(fields[1]) } }
-            if type == "SENSE_POL"
-              sense[:glosses] = glosses
-              sense[:notes] = list(row[3])
-            end
-          end
+          entry = read(row)
+          yield entry if entry
         end
       end
       fail_format("Missing HEADER") unless header
-      fail_format("Missing END for entry #{current[:id]}") if current
+      fail_format("Missing END for entry #{@current[:id]}") if @current
       self
     rescue CSV::MalformedCSVError, ArgumentError => error
       fail_format(error.message)
     end
 
     private
+
+    # Applies one record to the entry being read; returns the entry once its END record arrives.
+    def read(row)
+      type = row[0]
+      validate_shape(type, row)
+      return read_header(row) if type == "HEADER"
+
+      fail_format("HEADER must precede entries") unless header
+      id = positive_integer(row[1])
+      return begin_entry(id) if type == "BEGIN"
+
+      fail_format("#{type} outside an entry or mismatched entry ID") unless @current && @current[:id] == id
+      case type
+      when "END" then return end_entry
+      when "KANJI" then @current[:written_forms] << written_form(row)
+      when "READING" then @current[:readings] << reading(row)
+      when "COMMON" then @current[:loanwords].concat(loanwords(row))
+      when "INFO_ENG", "INFO_POL" then read_note(type, row)
+      when "SENSE_COMMON" then begin_sense(row)
+      when "SENSE_ENG", "SENSE_POL" then read_glosses(type, row)
+      end
+      nil
+    end
+
+    def validate_shape(type, row)
+      fail_format("Expected 11 columns, got #{row.length}") unless row.length == 11
+      last = LAST_COLUMN[type] or fail_format("Unknown record type #{type.inspect}")
+      fail_format("Unexpected nonempty columns for #{type}") unless row[(last + 1)..].all?(&:empty?)
+    end
+
+    def read_header(row)
+      fail_format("Duplicate or misplaced HEADER") if header || @current
+      fail_format("Unsupported source format #{row[1].inspect}; expected #{VERSION}") unless row[1] == VERSION
+      Date.iso8601(row[2])
+      @header = { version: row[1], date: row[2] }
+      nil
+    end
+
+    def begin_entry(id)
+      fail_format("Nested BEGIN") if @current
+      @current = { id: id, written_forms: [], readings: [], senses: [], notes: [], loanwords: [] }
+      nil
+    end
+
+    def end_entry
+      validate_entry(@current)
+      entry, @current = @current, nil
+      entry
+    end
+
+    def written_form(row) = { text: required(row[2]), information: list(row[3]), priorities: list(row[4]) }
+
+    def reading(row)
+      fail_format("Unknown no-kanji marker #{row[5].inspect}") unless ["-", "NO_KANJI"].include?(row[5])
+      { text: required(row[3]), kana_type: required(row[2]), romaji: optional(row[4]), no_kanji: row[5] == "NO_KANJI",
+        written_restrictions: list(row[6]), information: list(row[7]), priorities: list(row[8]) }
+    end
+
+    def loanwords(row)
+      nested(row[2], [4]).map do |fields|
+        { type: optional(fields[0]), wasei: optional(fields[1]), language: optional(fields[2]), text: fields[3] }
+      end
+    end
+
+    # English notes are validated but not retained.
+    def read_note(type, row)
+      text, separator, info_type = row[2].rpartition("|")
+      fail_format("Invalid entry information") if separator.empty? || text.empty? || info_type.empty?
+      @current[:notes] << { text: text, type: info_type } if type == "INFO_POL"
+    end
+
+    def begin_sense(row)
+      @sense_languages = {}
+      @current[:senses] << { number: @current[:senses].length + 1,
+        written_restrictions: list(row[2]), reading_restrictions: list(row[3]), parts_of_speech: list(row[4]),
+        references: references(row[5]), fields: list(row[6]), information: list(row[7]), dialects: list(row[8]),
+        glosses: [], notes: [] }
+    end
+
+    # English glosses are validated but not retained.
+    def read_glosses(type, row)
+      sense = @current[:senses].last or fail_format("Language sense without SENSE_COMMON")
+      fail_format("Duplicate #{type} for one sense") if @sense_languages[type]
+      @sense_languages[type] = true
+      glosses = nested(row[2], [1, 2]).map { |fields| { text: required(fields[0]), type: optional(fields[1]) } }
+      return unless type == "SENSE_POL"
+
+      sense[:glosses] = glosses
+      sense[:notes] = list(row[3])
+    end
 
     def list(value) = value.to_s.split("\n").map { |item| item.delete_suffix("\r") }.reject(&:empty?)
     def optional(value) = value.nil? || value.empty? || value == "-" ? nil : value
@@ -110,6 +147,7 @@ module JapanesePolishDictionary
 
     def nested(value, widths)
       return [] if value.empty?
+
       CSV.parse(value, col_sep: "|").map do |row|
         fail_format("Invalid nested CSV width #{row.length}") unless widths.include?(row.length)
         row.map { |cell| cell || "" }

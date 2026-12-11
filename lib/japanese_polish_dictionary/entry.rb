@@ -4,7 +4,10 @@ module JapanesePolishDictionary
   module Immutable
     def self.freeze(value)
       case value
-      when Hash then value.each { |key, item| freeze(key); freeze(item) }
+      when Hash then value.each do |key, item|
+        freeze(key)
+        freeze(item)
+      end
       when Array then value.each { |item| freeze(item) }
       end
       value.freeze
@@ -29,35 +32,45 @@ module JapanesePolishDictionary
 
     # A pair is valid only if both the reading and the sense permit it.
     def pairs(query: nil, reading: nil, prefix: false)
-      query_text = Normalization.text(query) if query
-      query_reading = Normalization.reading(query) if query
       reading_key = Normalization.reading(reading) if reading
-      readings.flat_map do |pronunciation|
+      query_keys = [Normalization.text(query), Normalization.reading(query)] if query
+      candidates = readings.flat_map do |pronunciation|
         next [] if reading_key && Normalization.reading(pronunciation[:text]) != reading_key
 
-        forms = if pronunciation[:no_kanji] || written_forms.empty?
-          [nil]
-        else
-          written_forms.map { |form| form[:text] }.select do |form|
-            pronunciation[:written_restrictions].empty? || pronunciation[:written_restrictions].include?(form)
-          end
-        end
-        forms.filter_map do |form|
-          if query
-            keys = [[form && Normalization.text(form), query_text], [Normalization.reading(pronunciation[:text]), query_reading]]
-            next unless keys.any? { |candidate, key| candidate && (prefix ? candidate.start_with?(key) : candidate == key) }
-          end
-          applicable = senses.select do |sense|
-            !sense[:glosses].empty? &&
-              (sense[:written_restrictions].empty? || sense[:written_restrictions].include?(form)) &&
-              (sense[:reading_restrictions].empty? || sense[:reading_restrictions].include?(pronunciation[:text]))
-          end
-          next if applicable.empty?
+        written_for(pronunciation).map { |written| [written, pronunciation[:text]] }
+      end
+      candidates.filter_map do |written, text|
+        next if query_keys && !matches?(query_keys, written, text, prefix)
 
-          { written: form, reading: pronunciation[:text], sense_numbers: applicable.map { |sense| sense[:number] } }
-        end
+        numbers = sense_numbers(written, text)
+        { written: written, reading: text, sense_numbers: numbers } unless numbers.empty?
       end
     end
+
+    private
+
+    # Written forms a reading may pair with; [nil] when it stands alone.
+    def written_for(pronunciation)
+      return [nil] if pronunciation[:no_kanji] || written_forms.empty?
+
+      written_forms.map { |form| form[:text] }.select { |written| permitted?(pronunciation[:written_restrictions], written) }
+    end
+
+    def matches?(query_keys, written, reading, prefix)
+      [written && Normalization.text(written), Normalization.reading(reading)].zip(query_keys).any? do |candidate, key|
+        candidate && (prefix ? candidate.start_with?(key) : candidate == key)
+      end
+    end
+
+    def sense_numbers(written, reading)
+      senses.filter_map do |sense|
+        next if sense[:glosses].empty?
+
+        sense[:number] if permitted?(sense[:written_restrictions], written) && permitted?(sense[:reading_restrictions], reading)
+      end
+    end
+
+    def permitted?(restrictions, value) = restrictions.empty? || restrictions.include?(value)
   end
 
   class Match

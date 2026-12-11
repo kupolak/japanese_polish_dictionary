@@ -15,6 +15,7 @@ module JapanesePolishDictionary
     def query(value)
       value = text(value)
       raise ArgumentError, "Query must contain 1–200 characters and no control characters" if value.match?(/[[:cntrl:]]/)
+
       value = value.strip
       raise ArgumentError, "Query must contain 1–200 characters and no control characters" if value.empty? || value.length > 200
 

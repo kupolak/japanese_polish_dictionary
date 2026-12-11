@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "minitest/mock"
 require "tmpdir"
 require "stringio"
 require "japanese_polish_dictionary"
@@ -12,6 +13,7 @@ module Fixture
   def row(type, id, *fields)
     values = [type, id.to_s, *fields]
     raise "Fixture row too wide" if values.length > 11
+
     values + Array.new(11 - values.length, "")
   end
 
@@ -58,8 +60,8 @@ module Fixture
     end
   end
 
-  def build(source, database, license, **options)
-    JapanesePolishDictionary.build(source: source, database: database, source_revision: REVISION, license_path: license, **options)
+  def build(source, database, license, **)
+    JapanesePolishDictionary.build(source: source, database: database, source_revision: REVISION, license_path: license, **)
   end
 
   def with_dictionary

@@ -8,10 +8,10 @@ class DictionaryTest < Minitest::Test
   def test_exact_kana_and_written_lookup_preserve_no_kanji_readings
     with_dictionary do |dictionary|
       written = dictionary.lookup("猫").first
-      assert_equal ["kot", "kotek"], written.meanings
+      assert_equal %w[kot kotek], written.meanings
       assert_equal [{ written: "猫", reading: "ねこ", sense_numbers: [1] }], written.pairs
       kana = dictionary.lookup("ネコ").first
-      assert_equal ["ねこ", "ネコ"], kana.pairs.map { |pair| pair[:reading] }
+      assert_equal(%w[ねこ ネコ], kana.pairs.map { |pair| pair[:reading] })
       assert_nil kana.pairs.last[:written]
       assert_equal "exact", written.match_type
     end
@@ -30,7 +30,7 @@ class DictionaryTest < Minitest::Test
   def test_homographs_remain_separate_and_lemma_reading_is_not_surface_reading
     with_dictionary do |dictionary|
       assert_equal [40, 41], dictionary.lookup("はし").map(&:id)
-      result = dictionary.lookup("食べた", reading: "たべた", lemmas: ["食べる", "食べる"]).first
+      result = dictionary.lookup("食べた", reading: "たべた", lemmas: %w[食べる 食べる]).first
       assert_equal "lemma", result.match_type
       assert_equal "食べる", result.query
       assert_equal ["jeść"], result.meanings
@@ -82,7 +82,10 @@ class DictionaryTest < Minitest::Test
     with_dictionary do |_dictionary, database|
       captured = nil
       assert_raises(RuntimeError) do
-        JapanesePolishDictionary.open(database) { |handle| captured = handle; raise "example" }
+        JapanesePolishDictionary.open(database) do |handle|
+          captured = handle
+          raise "example"
+        end
       end
       assert_raises(JapanesePolishDictionary::ClosedError) { captured.entry(10) }
     end

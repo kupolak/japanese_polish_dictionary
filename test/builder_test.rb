@@ -36,7 +36,7 @@ class BuilderTest < Minitest::Test
       rows.find { |values| values[0] == "SENSE_POL" && values[1] == "10" }[2] = "nowy kot"
       File.write(source, rows.map { |values| CSV.generate_line(values) }.join)
       build(source, database, license, replace: true)
-      assert_equal ["kot", "kotek"], old.lookup("猫").first.meanings
+      assert_equal %w[kot kotek], old.lookup("猫").first.meanings
       JapanesePolishDictionary.open(database) { |new_dictionary| assert_equal ["nowy kot"], new_dictionary.lookup("猫").first.meanings }
     end
   end
