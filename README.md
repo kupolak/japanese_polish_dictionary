@@ -1,123 +1,79 @@
-# JapanesePolishDictionary
+# japanese_polish_dictionary
 
-A standalone Ruby gem for offline Japanese–Polish dictionary lookup, built from [dedyk/JaponskiSlownik](https://github.com/dedyk/JaponskiSlownik).
+Offline Japanese–Polish dictionary lookup for Ruby. Data comes from [dedyk/JaponskiSlownik](https://github.com/dedyk/JaponskiSlownik) and is built into a local SQLite file; the gem itself bundles no dictionary.
 
-Version 0.1.0 imports the released `input/word2.csv` format into a separate SQLite file. It preserves source IDs, written forms, readings, sense restrictions, Polish glosses and notes, usage labels, loanwords, and cross-references. It supports exact lookup, tokenizer-supplied lemmas, Japanese prefix lookup, and Polish word search.
+## Install
 
-The library has no dependency on Hanami, Rails, PostgreSQL, or Yomi. Yomi integration is a separate next step.
-
-## Requirements and installation
-
-Ruby 3.3 or newer, Bundler, and the `sqlite3` and `csv` gems. SQLite must support FTS5; the tested precompiled `sqlite3` gem includes it.
-
-From this repository:
+Released on [RubyGems](https://rubygems.org/gems/japanese_polish_dictionary). Ruby 3.3 or newer.
 
 ```sh
-bundle install
-bundle exec rake test
-mkdir -p pkg
-gem build japanese_polish_dictionary.gemspec --output pkg/japanese_polish_dictionary-0.1.0.gem
-gem install --local pkg/japanese_polish_dictionary-0.1.0.gem
+gem install japanese_polish_dictionary
 ```
 
-After installation, use `jpdict`. During development, use `bundle exec ruby exe/jpdict` instead. The gem has not been published to RubyGems.
-
-## Build the dictionary
-
-Download the [tested upstream archive](https://github.com/dedyk/JaponskiSlownik/archive/6e73b0a6a5aec31d4d91d5808e84397a3f8c145c.zip) and extract `input/word2.csv` and `LICENCE_japanese_polish_dictionary`. Keep their relative paths: the importer finds the license one directory above `input/`.
+## Get the dictionary
 
 ```sh
-jpdict build \
-  --source /path/to/JaponskiSlownik/input/word2.csv \
-  --database data/japanese_polish_dictionary.sqlite3 \
-  --revision 6e73b0a6a5aec31d4d91d5808e84397a3f8c145c \
-  --expected-sha256 765bf26dc55f064398ce1d41953f19829c41a3391946820c95411a02770d11aa
-
-jpdict verify --database data/japanese_polish_dictionary.sqlite3
-jpdict info --database data/japanese_polish_dictionary.sqlite3
+jpdict update --database dict.sqlite3
 ```
 
-The tested snapshot contains **178,932 entries, 214,010 Polish senses, and 413,693 Polish glosses**. The generated SQLite file is about 219 MiB. Downloaded sources and generated data are excluded from Git and the gem package.
+This downloads the newest upstream release (a `release_YYYYMMDD` tag, about 80 MB of CSV) and builds a database of about 220 MiB. Run it again to update; it does nothing when the database is current.
 
-The importer requires a full commit SHA as provenance. It checks the input hash if `--expected-sha256` is provided; a revision label alone does not authenticate the file. Unsupported formats, invalid IDs or restrictions, and unexpected editor columns fail with an error. Entries without Polish glosses are counted and skipped. English glosses and English notes are not imported.
+- `--release TAG` builds a specific release instead of the newest.
+- A failed build keeps the old database. After a successful one, reopen any open handles.
+- A `.lock` file stays next to the database.
+- `jpdict info` shows the source release, license, and counts; `jpdict verify` checks integrity.
 
-Builds use a temporary file and publish only after parsing and integrity checks succeed. Existing output is protected by default. Use `--replace` to atomically replace an existing dictionary; a failed build retains the old database. Already-open handles continue reading the old file, so reopen them after a successful update. Builds require free space for the new file in addition to any existing dictionary and source files. `--license FILE` can specify the upstream notice explicitly.
+To build from a CSV you already have, use `jpdict build --source input/word2.csv --revision COMMIT_SHA --database dict.sqlite3`. It expects the upstream license file one directory above the CSV, or pass `--license FILE`.
 
-## Ruby API
+## Use
 
 ```ruby
 require "japanese_polish_dictionary"
 
-JapanesePolishDictionary.open("data/japanese_polish_dictionary.sqlite3") do |dictionary|
-  matches = dictionary.lookup("食べる", reading: "たべる")
-  match = matches.first
-  match.id         # => 1358280, stable upstream entry ID
-  match.meanings   # => ["jeść", "spożywać", ...]
-  match.pairs      # permitted written/reading pairs and their sense numbers
-  match.senses     # applicable Polish senses, including notes and usage labels
-  match.entry      # complete canonical entry, including other readings/senses
-  match.to_h       # JSON-ready result
+JapanesePolishDictionary.open("dict.sqlite3") do |dictionary|
+  match = dictionary.lookup("食べる", reading: "たべる").first
+  match.id        # => 1358280, the upstream entry ID
+  match.meanings  # => ["jeść", ...]
+  match.pairs     # permitted written/reading pairs with their sense numbers
+  match.senses    # applicable Polish senses with notes and labels
+  match.to_h      # JSON-ready
 
-  # The caller supplies lemmas from a tokenizer. The gem does not analyze grammar.
-  dictionary.lookup("食べた", reading: "たべた", lemmas: ["食べる"])
+  dictionary.lookup("食べた", lemmas: ["食べる"]) # lemmas come from your tokenizer
   dictionary.prefix("食べ", limit: 10)
   dictionary.search("jeść", limit: 10)
   dictionary.entry(1358280)
-  dictionary.manifest
-  dictionary.verify
 end
+
+JapanesePolishDictionary.update(database: "dict.sqlite3")
 ```
 
-For programmatic builds:
-
-```ruby
-JapanesePolishDictionary.build(
-  source: "/path/to/JaponskiSlownik/input/word2.csv",
-  database: "data/japanese_polish_dictionary.sqlite3",
-  source_revision: "6e73b0a6a5aec31d4d91d5808e84397a3f8c145c",
-  expected_sha256: "765bf26dc55f064398ce1d41953f19829c41a3391946820c95411a02770d11aa",
-  replace: false
-)
-```
-
-### Lookup behavior
-
-- Written forms use Unicode NFC. Readings additionally fold katakana to hiragana for lookup; the original spelling remains in results. Half-width kana and romaji are not normalized or searched.
-- Readings restricted to particular written forms and senses restricted to particular written/reading forms remain separate. `NO_KANJI` readings have no written partner. Homographs remain separate entries.
-- `lookup` returns exact matches first, then lemma candidates in caller order, deduplicated by source ID. A surface reading does not filter a lemma's different reading. An exact result for an entry takes precedence over a lemma result for the same entry.
-- Results expose `match_type` (`exact`, `lemma`, `prefix`, or `polish`) and the query that matched. Japanese matches are ordered by presence of source priority tags, then source ID; this is not a contextual probability score.
-- `search` performs literal, case-insensitive Polish whole-word search. All words must occur in an entry's Polish glosses. Diacritics matter: `żółć` differs from `zolc`. It is not a Polish stemmer and does not search notes or Japanese forms. Reverse matches retain the entry's applicable Polish senses, not just the gloss containing the query.
-- Empty, control-containing, or over-200-character queries are rejected. Limits are 1–100. No match returns `[]`; an unknown entry ID returns `nil`.
-
-Entries, result pairs, and manifests are immutable. A dictionary handle serializes access to its read-only SQLite connection and may be shared by threads. The block API closes it automatically; otherwise call `close`. Open a new handle in each process after forking. There is no corpus loaded into Ruby memory at startup.
-
-## Command line
-
-Commands emit UTF-8 JSON to stdout. Build progress and errors go to stderr. Errors exit with status 1; a successful empty result exits with status 0.
+The same from the command line, as JSON:
 
 ```sh
-jpdict lookup --database data/japanese_polish_dictionary.sqlite3 --reading たべる 食べる
-jpdict lookup --database data/japanese_polish_dictionary.sqlite3 --lemma 食べる 食べた
-jpdict prefix --database data/japanese_polish_dictionary.sqlite3 --limit 10 食べ
-jpdict search --database data/japanese_polish_dictionary.sqlite3 jeść
-jpdict entry --database data/japanese_polish_dictionary.sqlite3 1358280
-jpdict build --help
+jpdict lookup --database dict.sqlite3 --reading たべる 食べる
+jpdict lookup --database dict.sqlite3 --lemma 食べる 食べた
+jpdict prefix --database dict.sqlite3 食べ
+jpdict search --database dict.sqlite3 jeść
+jpdict entry  --database dict.sqlite3 1358280
 ```
 
-Use `--lemma` repeatedly for multiple candidates. The application can display `pairs` and `senses` directly without treating a flat list of meanings as interchangeable readings.
+### Lookup rules
 
-## Licensing and attribution
+- Written forms are compared in Unicode NFC. Readings also fold katakana to hiragana. Romaji and half-width kana are not searched.
+- `lookup` returns exact matches first, then lemma matches in the order given. The gem does no deinflection of its own.
+- Japanese results are ordered by upstream priority tags, then entry ID.
+- `search` matches whole Polish words in glosses, case-insensitively. All words must occur. Diacritics matter and there is no stemming.
+- Queries are limited to 200 characters and results to 100. No match returns `[]`; an unknown entry ID returns `nil`.
+- A handle is read-only and safe to share between threads. Open a new one after forking.
 
-Original Ruby code is [MIT licensed](LICENSE.txt). Dictionary data is a separate work by **Fryderyk Mazurek**, licensed under [CC BY-NC-SA 4.0](https://github.com/dedyk/JaponskiSlownik/blob/6e73b0a6a5aec31d4d91d5808e84397a3f8c145c/LICENCE_japanese_polish_dictionary). Generated data retains that license; MIT licensing of this gem does not relicense the dictionary or remove its noncommercial and share-alike conditions.
+## License
 
-The gem package contains no dictionary corpus or upstream Java code. Each generated database embeds the upstream license notice, attribution, pinned revision, source SHA-256, format version/date, build version, counts, and an explanation of the transformation. Preserve that information when distributing a database and display attribution in an integrating app. See [attribution](docs/ATTRIBUTION.md) for the upstream and underlying-data references.
+The code is © 2026 JapanesePolishDictionary contributors under the [GNU GPL, version 3 or later](LICENSE.txt). The dictionary data is © Fryderyk Mazurek under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): noncommercial and share-alike. The GPL does not cover it. Every built database embeds the upstream notice and its source revision.
 
-## Development and validation
+An application using the data must show the author, the [source](https://github.com/dedyk/JaponskiSlownik), the license, and the source revision. Keep the embedded notice when sharing a database. Upstream builds on other resources, including [EDRDG](https://www.edrdg.org/edrdg/licence.html) dictionaries; see the author's [project information](https://www.japonski-pomocnik.pl/info).
 
-```sh
-bundle exec rake test
-```
+## Development
 
-Tests generate small original fixtures and use real SQLite databases; no upstream download or network access is required. They cover malformed CSV, nested quoting, sense/reading restrictions, kana normalization, lemmas, homographs, Polish diacritics, concurrent access, atomic replacement, provenance, and CLI behavior.
+`bundle exec rake` runs the tests and RuboCop; neither needs the network.
 
-See [source format](docs/upstream-format.md) and [full-snapshot validation](docs/validation.md). Supporting EPUB import, sentence analysis, Japanese deinflection, or a reading UI belongs outside this first gem release.
+A daily workflow imports each new upstream release and records its commit in `UPSTREAM_REVISION`, so a format change upstream shows up as a failed run.
