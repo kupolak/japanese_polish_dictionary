@@ -8,3 +8,5 @@
 !/tmp/.keep
 /coverage/
 .DS_Store
+/*.gem
+/*.sqlite3*
