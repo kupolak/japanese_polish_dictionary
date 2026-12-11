@@ -1,0 +1,63 @@
+name: Upstream dictionary
+
+# Daily: when upstream has a release newer than UPSTREAM_REVISION, import and verify it,
+# then open and merge a pull request recording it. A failed import opens nothing.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Find the newest upstream release
+        run: |
+          newest=$(bundle exec ruby -Ilib -rjapanese_polish_dictionary -e 'puts JapanesePolishDictionary::Updater.releases.max.join(" ")')
+          read -r release revision <<< "$newest"
+          previous=$(cat UPSTREAM_REVISION)
+          {
+            echo "RELEASE=$release"
+            echo "REVISION=$revision"
+            echo "PREVIOUS=$previous"
+            echo "BRANCH=upstream/$release"
+            if [ "$revision" != "$previous" ]; then echo "CHANGED=true"; fi
+          } >> "$GITHUB_ENV"
+
+      - name: Import and verify the release
+        if: env.CHANGED
+        run: |
+          bundle exec ruby exe/jpdict update --database tmp/upstream.sqlite3 --release "$RELEASE"
+          bundle exec ruby exe/jpdict verify --database tmp/upstream.sqlite3
+
+      - name: Open a pull request
+        if: env.CHANGED
+        run: |
+          echo "$REVISION" > UPSTREAM_REVISION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit -am "Bump upstream dictionary to $RELEASE"
+          git push --force origin "$BRANCH"
+          # A rerun after a failed merge finds the pull request already open.
+          gh pr view "$BRANCH" > /dev/null 2>&1 || gh pr create \
+            --head "$BRANCH" \
+            --title "Bump upstream dictionary to $RELEASE" \
+            --body "Imported and verified by the scheduled workflow: https://github.com/dedyk/JaponskiSlownik/compare/$PREVIOUS...$REVISION"
+
+      # The import above already verified this revision, so merge without waiting for other checks.
+      - name: Merge the pull request
+        if: env.CHANGED
+        run: gh pr merge "$BRANCH" --squash --delete-branch
